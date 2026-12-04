@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Bilibili dashboard",
+    "description": "Read your Bilibili account totals, recent video stats, and a side-by-side comparison of two videos without opening the creator center. Read-only; reuses the local session.",
+    "detail": "docs/DETAIL.md"
+  }
+}
