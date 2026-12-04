@@ -7,11 +7,12 @@
  */
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerRoutes } from './lib/api.js'
 import { fetchOverview, fetchVideos, loadCredential } from './lib/bili.js'
 import { clip, num, pct, shortDate, table } from './lib/table.js'
 
-/** Tools this plugin needs before it can register. */
-export const inject = ['tools']
+/** Services this plugin needs before it can register tools and the panel API. */
+export const inject = ['tools', 'webServer']
 
 /** Tool result shape: one text block for the model. */
 function textOutput() {
@@ -54,6 +55,22 @@ export function apply(ctx) {
   ctx.effect(() => ctx.tools.register(overviewTool()))
   ctx.effect(() => ctx.tools.register(videosTool()))
   ctx.effect(() => ctx.tools.register(compareTool()))
+
+  // 侧边面板用的同源只读接口；服务不存在时安静跳过，不影响三个工具。
+  const server = ctx.webServer ?? ctx.get?.('webServer')
+  if (server && typeof server.register === 'function') {
+    const disposers = []
+    ctx.effect(() => {
+      registerRoutes(ctx, (kind, path, handler) => {
+        disposers.push(server.register({ kind, path, handler }))
+      })
+      return () => {
+        for (const dispose of disposers.splice(0)) {
+          try { dispose?.() } catch {}
+        }
+      }
+    })
+  }
 }
 
 /**
