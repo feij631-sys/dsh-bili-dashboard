@@ -1,46 +1,75 @@
 /**
- * dsh-bili-dashboard —— 客户端半边：右侧浮出的数据面板。
+ * dsh-bili-dashboard —— 客户端半边：可拖动、可弹出的数据面板。
  *
- * 为什么不做成整页：主人要的是「顺手看一眼」，不是再开一个页面。
- * 所以是一枚常驻的边缘小按钮 + 右滑面板：点开就有数，关掉不挡事。
+ * 三件事：
+ *   1. 点右边「数据」按钮 → 面板打开；
+ *   2. 面板**按住顶部就能拖**，位置记在 localStorage；
+ *   3. 面板里点「弹出」→ 用 Document Picture-in-Picture 开一个**真正的浮窗**：
+ *      永远在最上层，离开 DSH 也能在桌面 / B站 上看到，配色一致。
  *
- * 数据流：面板 → 同源 fetch `/dsh-bili-dashboard/api/summary` → 宿主读创作中心。
- * 面板自己不算数据、不存凭据，只负责画。
+ * 数据来自同源接口 `/dsh-bili-dashboard/api/summary`，面板自己不算数据。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-bili-dashboard',
   factory(require) {
     const React = require('react')
-    const { createElement: h, useCallback, useEffect, useMemo, useState } = React
+    const { createElement: h, useCallback, useEffect, useRef, useState } = React
 
     const API = '/dsh-bili-dashboard/api/summary'
     const CSS_ID = 'dsh-bili-dashboard/panel.css'
+    const POS_KEY = 'dsh-bili-dashboard:pos'
 
     const CSS = `
-      .bdw-root{position:fixed;right:0;top:50%;transform:translateY(-50%);z-index:60;display:flex;align-items:center;gap:0;font-family:inherit}
+      .bdw-root{position:fixed;z-index:60;touch-action:none}
       .bdw-handle{writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;padding:14px 6px;border-radius:8px 0 0 8px;background:var(--dsw-alias-brand-primary,#3ec6f0);color:#fff;font-size:12px;line-height:1;cursor:pointer;border:none;box-shadow:0 4px 14px rgba(0,0,0,.18);opacity:.92}
       .bdw-handle:hover{opacity:1}
-      .bdw-panel{width:330px;max-height:78vh;overflow-y:auto;background:var(--dsw-alias-bg-layer-1,#141a21);color:var(--dsw-alias-label-primary,#e8eef5);border:1px solid var(--dsw-alias-border-l2,#2a3542);border-right:none;border-radius:10px 0 0 10px;box-shadow:-6px 0 24px rgba(0,0,0,.28);padding:14px 14px 18px}
-      .bdw-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:10px}
+      .bdw-panel{width:330px;max-height:78vh;overflow-y:auto;background:var(--dsw-alias-bg-layer-1,#141a21);color:var(--dsw-alias-label-primary,#e8eef5);border:1px solid var(--dsw-alias-border-l2,#2a3542);border-radius:10px;box-shadow:-6px 0 24px rgba(0,0,0,.28);padding:0 0 10px}
+      .bdw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 8px;cursor:grab;user-select:none;border-bottom:.5px solid var(--dsw-alias-border-l2,#2a3542)}
+      .bdw-head:active{cursor:grabbing}
       .bdw-title{font-size:14px;font-weight:600;margin:0}
       .bdw-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,#8b98a8)}
-      .bdw-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+      .bdw-tools{display:flex;gap:6px;align-items:center}
+      .bdw-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 14px 0}
       .bdw-card{border:1px solid var(--dsw-alias-border-l2,#2a3542);border-radius:8px;padding:8px 10px;background:var(--dsw-alias-bg-base,#0f151b)}
       .bdw-card-k{font-size:11px;color:var(--dsw-alias-label-tertiary,#8b98a8)}
       .bdw-card-v{font-size:20px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums}
       .bdw-delta{font-size:11px;color:#4ade80}
       .bdw-delta.zero{color:var(--dsw-alias-label-tertiary,#8b98a8)}
-      .bdw-list{display:flex;flex-direction:column;gap:6px}
+      .bdw-list{display:flex;flex-direction:column;padding:4px 14px 0}
       .bdw-row{display:grid;grid-template-columns:38px 1fr auto;gap:8px;align-items:center;font-size:12px;padding:6px 0;border-bottom:.5px solid var(--dsw-alias-border-l2,#2a3542)}
       .bdw-row:last-child{border-bottom:none}
       .bdw-date{color:var(--dsw-alias-label-tertiary,#8b98a8);font-variant-numeric:tabular-nums}
       .bdw-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .bdw-view{font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary,#b9c5d4)}
-      .bdw-foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:11px;color:var(--dsw-alias-label-tertiary,#8b98a8)}
+      .bdw-foot{display:flex;justify-content:space-between;align-items:center;margin:10px 14px 0;font-size:11px;color:var(--dsw-alias-label-tertiary,#8b98a8)}
       .bdw-btn{background:transparent;border:1px solid var(--dsw-alias-border-l2,#2a3542);color:inherit;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer}
       .bdw-btn:hover{border-color:var(--dsw-alias-brand-primary,#3ec6f0)}
-      .bdw-err{font-size:12px;line-height:1.6;color:#f87171;word-break:break-word}
-      .bdw-hint{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-tertiary,#8b98a8)}
+      .bdw-err{font-size:12px;line-height:1.6;color:#f87171;word-break:break-word;padding:12px 14px}
+      .bdw-hint{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-tertiary,#8b98a8);padding:12px 14px}
+    `
+
+    /** 弹出窗共用样式（浮窗里要重新注入一次）。 */
+    const PIP_CSS = `
+      :root{--bg:#0b1218;--card:#121a22;--line:#22303c;--text:#e8eef5;--dim:#8b98a8;--accent:#7fe0f0;--good:#4ade80}
+      *{box-sizing:border-box}
+      body{margin:0;background:var(--bg);color:var(--text);font:13px/1.5 "Microsoft YaHei",system-ui,sans-serif;padding:10px 12px 6px;display:flex;flex-direction:column;gap:8px;height:100vh;-webkit-user-select:none;user-select:none}
+      header{display:flex;align-items:baseline;justify-content:space-between}
+      h1{font-size:14px;margin:0}
+      .stamp{font-size:11px;color:var(--dim)}
+      .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+      .card{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card)}
+      .k{font-size:11px;color:var(--dim)}
+      .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+      .d{font-size:11px;color:var(--dim)}
+      .d.up{color:var(--good)}
+      .list{flex:1;min-height:0;overflow:auto}
+      .row{display:grid;grid-template-columns:40px 1fr auto;gap:8px;padding:6px 0;border-bottom:.5px solid var(--line);font-size:12px}
+      .date{color:var(--dim)}
+      .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .view{color:var(--dim);font-variant-numeric:tabular-nums}
+      footer{display:flex;justify-content:space-between;align-items:center}
+      button{background:transparent;border:1px solid var(--line);color:inherit;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:inherit}
+      .err{color:#f87171;font-size:12px}
     `
 
     function ensureCss() {
@@ -52,33 +81,56 @@ window.__ModuleLoader__.load({
       return () => { tag.remove() }
     }
 
-    function fmt(n) {
+    const fmt = (n) => {
       const v = Number(n ?? 0)
-      if (!Number.isFinite(v)) return '0'
-      return v.toLocaleString('en-US')
+      return Number.isFinite(v) ? v.toLocaleString('en-US') : '0'
     }
-
-    function shortDate(iso) {
+    const shortDate = (iso) => {
       if (!iso) return '--'
       const d = new Date(iso)
       if (Number.isNaN(d.getTime())) return '--'
       return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     }
+    const clock = (iso) => {
+      const d = new Date(iso)
+      if (Number.isNaN(d.getTime())) return ''
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    }
 
-    function Card({ label, value, delta }) {
-      const hasDelta = Number(delta ?? 0) !== 0
-      return h('div', { className: 'bdw-card' },
-        h('div', { className: 'bdw-card-k' }, label),
-        h('div', { className: 'bdw-card-v' }, fmt(value)),
-        h('div', { className: `bdw-delta${hasDelta ? '' : ' zero'}` },
-          hasDelta ? `+${fmt(delta)} 昨日` : '昨日 0'),
-      )
+    /**
+     * 把数据画进任意 document（主面板与浮窗共用）。
+     * @param {Document} doc - 目标文档。
+     * @param {object} data - /api/summary 的结果。
+     */
+    function paint(doc, data) {
+      const root = doc.querySelector('[data-bdw-body]')
+      if (!root) return
+      const t = data.totals, i = data.increments
+      const card = (label, value, delta) => {
+        const up = Number(delta ?? 0) !== 0
+        return `<div class="card"><div class="k">${label}</div><div class="v">${fmt(value)}</div>` +
+          `<div class="d${up ? ' up' : ''}">${up ? `+${fmt(delta)} 昨日` : '昨日 0'}</div></div>`
+      }
+      root.innerHTML =
+        `<div class="grid">${card('总播放', t.view, i.view)}${card('总粉丝', t.fans, i.fans)}` +
+        `${card('总点赞', t.like, i.like)}${card('总投币', t.coin, i.coin)}</div>` +
+        `<div class="list">` + (data.videos || []).map((v) =>
+          `<div class="row"><span class="date">${shortDate(v.publishedAt)}</span>` +
+          `<span class="name" title="${String(v.title).replace(/"/g, '&quot;')}">${v.title}</span>` +
+          `<span class="view">${fmt(v.view)}</span></div>`).join('') + `</div>`
+      const stamp = doc.querySelector('[data-bdw-stamp]')
+      if (stamp) stamp.textContent = '更新 ' + clock(data.fetchedAt)
     }
 
     function Panel() {
       const [open, setOpen] = useState(false)
       const [state, setState] = useState({ status: 'idle' })
       const [spin, setSpin] = useState(false)
+      const [pos, setPos] = useState(() => {
+        try { return JSON.parse(localStorage.getItem(POS_KEY)) || null } catch { return null }
+      })
+      const pipWin = useRef(null)
+      const dragInfo = useRef({ on: false, dx: 0, dy: 0 })
 
       const load = useCallback(async () => {
         setSpin(true)
@@ -88,6 +140,7 @@ window.__ModuleLoader__.load({
           const body = await res.json()
           if (!body?.ok) throw new Error(body?.error ?? `HTTP ${res.status}`)
           setState({ status: 'ready', data: body })
+          if (pipWin.current && !pipWin.current.closed) paint(pipWin.current.document, body)
         } catch (error) {
           setState({ status: 'error', error: error?.message ?? String(error) })
         } finally {
@@ -99,15 +152,58 @@ window.__ModuleLoader__.load({
         if (open && state.status === 'idle') void load()
       }, [open, state.status, load])
 
-      const data = state.data
-      const rows = useMemo(() => (data?.videos ?? []).slice(0, 6), [data])
-      const fetched = data?.fetchedAt ? new Date(data.fetchedAt) : null
-      const stamp = fetched
-        ? `${String(fetched.getHours()).padStart(2, '0')}:${String(fetched.getMinutes()).padStart(2, '0')}`
-        : ''
+      // 拖动：按住标题栏移动面板
+      useEffect(() => {
+        const onMove = (event) => {
+          if (!dragInfo.current.on) return
+          const next = { x: event.clientX - dragInfo.current.dx, y: event.clientY - dragInfo.current.dy }
+          const clamped = {
+            x: Math.min(Math.max(next.x, 0), window.innerWidth - 120),
+            y: Math.min(Math.max(next.y, 0), window.innerHeight - 120),
+          }
+          setPos(clamped)
+          localStorage.setItem(POS_KEY, JSON.stringify(clamped))
+        }
+        const onUp = () => { dragInfo.current.on = false }
+        window.addEventListener('mousemove', onMove)
+        window.addEventListener('mouseup', onUp)
+        return () => {
+          window.removeEventListener('mousemove', onMove)
+          window.removeEventListener('mouseup', onUp)
+        }
+      }, [])
+
+      const startDrag = (event) => {
+        const rect = event.currentTarget.closest('.bdw-panel')?.getBoundingClientRect()
+        if (!rect) return
+        dragInfo.current = { on: true, dx: event.clientX - rect.left, dy: event.clientY - rect.top }
+      }
+
+      /** 弹出为系统级浮窗（Document Picture-in-Picture）：离开 DSH 也在最上层。 */
+      const popOut = useCallback(async () => {
+        if (!('documentPictureInPicture' in window)) {
+          alert('这个版本的浏览器不支持浮窗（需要 Edge/Chrome 的文档画中画）。')
+          return
+        }
+        if (pipWin.current && !pipWin.current.closed) { pipWin.current.focus(); return }
+        const win = await window.documentPictureInPicture.requestWindow({ width: 360, height: 660 })
+        pipWin.current = win
+        const doc = win.document
+        doc.head.innerHTML = `<meta charset="utf-8"><style>${PIP_CSS}</style>`
+        doc.body.innerHTML =
+          `<header><h1>B站 数据</h1><span class="stamp" data-bdw-stamp>—</span></header>` +
+          `<div data-bdw-body></div>` +
+          `<footer><button data-bdw-refresh>刷新</button><span class="stamp">拖动窗口随便摆</span></footer>`
+        doc.querySelector('[data-bdw-refresh]').addEventListener('click', () => { void load() })
+        if (state.data) paint(doc, state.data)
+        win.addEventListener('pagehide', () => { pipWin.current = null })
+      }, [load, state.data])
 
       if (!open) {
-        return h('div', { className: 'bdw-root' },
+        const style = pos
+          ? { left: `${pos.x}px`, top: `${pos.y}px`, right: 'auto', bottom: 'auto' }
+          : { right: '0px', top: '50%', transform: 'translateY(-50%)' }
+        return h('div', { className: 'bdw-root', style },
           h('button', {
             className: 'bdw-handle',
             type: 'button',
@@ -117,43 +213,54 @@ window.__ModuleLoader__.load({
         )
       }
 
-      return h('div', { className: 'bdw-root' },
+      const data = state.data
+      const style = pos
+        ? { left: `${pos.x}px`, top: `${pos.y}px` }
+        : { right: '16px', top: '120px' }
+
+      return h('div', { className: 'bdw-root', style },
         h('div', { className: 'bdw-panel' },
-          h('div', { className: 'bdw-head' },
+          h('div', { className: 'bdw-head', onMouseDown: startDrag, title: '按住这里拖动面板' },
             h('h3', { className: 'bdw-title' }, 'B站 数据'),
-            h('span', { className: 'bdw-sub' }, stamp ? `更新 ${stamp}` : ''),
+            h('div', { className: 'bdw-tools' },
+              h('span', { className: 'bdw-sub' }, data ? `更新 ${clock(data.fetchedAt)}` : '—'),
+              h('button', { className: 'bdw-btn', type: 'button', onClick: popOut, title: '弹成浮窗，能放在桌面上看' }, '弹出'),
+              h('button', { className: 'bdw-btn', type: 'button', onClick: () => setOpen(false) }, '收起'),
+            ),
           ),
-
           state.status === 'loading' && h('div', { className: 'bdw-hint' }, '读取中…'),
-          state.status === 'error' && h('div', { className: 'bdw-err' },
-            '读取失败：', state.error,
+          state.status === 'error' && h('div', { className: 'bdw-err' }, '读取失败：', state.error),
+          data && h('div', { className: 'bdw-grid' },
+            h('div', { className: 'bdw-card' },
+              h('div', { className: 'bdw-card-k' }, '总播放'),
+              h('div', { className: 'bdw-card-v' }, fmt(data.totals.view)),
+              h('div', { className: 'bdw-delta' + (Number(data.increments.view) ? '' : ' zero') },
+                Number(data.increments.view) ? `+${fmt(data.increments.view)} 昨日` : '昨日 0')),
+            h('div', { className: 'bdw-card' },
+              h('div', { className: 'bdw-card-k' }, '总粉丝'),
+              h('div', { className: 'bdw-card-v' }, fmt(data.totals.fans)),
+              h('div', { className: 'bdw-delta' + (Number(data.increments.fans) ? '' : ' zero') },
+                Number(data.increments.fans) ? `+${fmt(data.increments.fans)} 昨日` : '昨日 0')),
+            h('div', { className: 'bdw-card' },
+              h('div', { className: 'bdw-card-k' }, '总点赞'),
+              h('div', { className: 'bdw-card-v' }, fmt(data.totals.like)),
+              h('div', { className: 'bdw-delta zero' }, '昨日 0')),
+            h('div', { className: 'bdw-card' },
+              h('div', { className: 'bdw-card-k' }, '总投币'),
+              h('div', { className: 'bdw-card-v' }, fmt(data.totals.coin)),
+              h('div', { className: 'bdw-delta zero' }, '昨日 0')),
           ),
-
-          data && h('div', null,
-            h('div', { className: 'bdw-grid' },
-              h(Card, { label: '总播放', value: data.totals.view, delta: data.increments.view }),
-              h(Card, { label: '总粉丝', value: data.totals.fans, delta: data.increments.fans }),
-              h(Card, { label: '总点赞', value: data.totals.like, delta: data.increments.like }),
-              h(Card, { label: '总投币', value: data.totals.coin, delta: data.increments.coin }),
-            ),
-            h('div', { className: 'bdw-list' },
-              rows.map(video => h('div', { className: 'bdw-row', key: video.bvid || video.aid },
-                h('span', { className: 'bdw-date' }, shortDate(video.publishedAt)),
-                h('span', { className: 'bdw-name', title: video.title }, video.title),
-                h('span', { className: 'bdw-view' }, fmt(video.view)),
-              )),
-            ),
+          data && h('div', { className: 'bdw-list' },
+            (data.videos || []).slice(0, 6).map(video => h('div', { className: 'bdw-row', key: video.bvid || video.aid },
+              h('span', { className: 'bdw-date' }, shortDate(video.publishedAt)),
+              h('span', { className: 'bdw-name', title: video.title }, video.title),
+              h('span', { className: 'bdw-view' }, fmt(video.view)),
+            )),
           ),
-
           h('div', { className: 'bdw-foot' },
-            h('button', {
-              className: 'bdw-btn', type: 'button', disabled: spin,
-              onClick: () => { void load() },
-            }, spin ? '刷新中…' : '刷新'),
-            h('button', {
-              className: 'bdw-btn', type: 'button',
-              onClick: () => setOpen(false),
-            }, '收起'),
+            h('button', { className: 'bdw-btn', type: 'button', disabled: spin, onClick: () => { void load() } },
+              spin ? '刷新中…' : '刷新'),
+            h('span', null, '按住标题可拖动'),
           ),
         ),
       )
