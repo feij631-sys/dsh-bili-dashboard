@@ -357,12 +357,8 @@ window.__ModuleLoader__.load({
             h('button', {
               className: 'bdw-btn' + (pipOpen ? ' on' : ''), type: 'button',
               className: 'bdw-btn', type: 'button',
-              onClick: popOutWindow, title: '弹出一个独立小窗：关掉 DSH 也还在',
+              onClick: popOut, title: '弹成桌面浮窗：就在 DSH 里点一下，不另开任何软件',
             }, '弹出'),
-            h('button', {
-              className: 'bdw-btn' + (pipOpen ? ' on' : ''), type: 'button',
-              onClick: popOut, title: '画中画：当前屏幕最上层（关掉 DSH 会跟着关）',
-            }, '画中画'),
             h('button', { className: 'bdw-btn', type: 'button', onClick: () => setOpen(false), title: '收起面板' }, '收起'),
           ),
         ),
