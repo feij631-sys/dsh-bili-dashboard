@@ -26,6 +26,11 @@ window.__ModuleLoader__.load({
       .bdw-panel{width:330px;max-height:78vh;overflow-y:auto;background:var(--dsw-alias-bg-layer-1,#141a21);color:var(--dsw-alias-label-primary,#e8eef5);border:1px solid var(--dsw-alias-border-l2,#2a3542);border-radius:10px;box-shadow:-6px 0 24px rgba(0,0,0,.28);padding:0 0 10px}
       .bdw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 8px;user-select:none;border-bottom:.5px solid var(--dsw-alias-border-l2,#2a3542)}
       .bdw-head.bdw-draggable{cursor:grab}
+      .bdw-panel.bdw-compact{width:196px}
+      .bdw-panel.bdw-compact .bdw-list{display:none}
+      .bdw-panel.bdw-compact .bdw-grid{grid-template-columns:1fr 1fr;gap:6px;padding:10px 10px 0}
+      .bdw-panel.bdw-compact .bdw-card{padding:6px 7px}
+      .bdw-panel.bdw-compact .bdw-card-v{font-size:16px}
       .bdw-btn.on{border-color:var(--dsw-alias-brand-primary,#3ec6f0);color:var(--dsw-alias-brand-primary,#3ec6f0)}
       .bdw-head:active{cursor:grabbing}
       .bdw-title{font-size:14px;font-weight:600;margin:0}
@@ -129,6 +134,9 @@ window.__ModuleLoader__.load({
       const [state, setState] = useState({ status: 'idle' })
       const [spin, setSpin] = useState(false)
       // 自由拖动 / 固定：固定在原地、自由可拖
+      const [compact, setCompact] = useState(() => {
+        try { return localStorage.getItem('dsh-bili-dashboard:compact') === '1' } catch { return false }
+      })
       const [mode, setMode] = useState(() => {
         try { return localStorage.getItem('dsh-bili-dashboard:mode') || 'free' } catch { return 'free' }
       })
@@ -213,6 +221,28 @@ window.__ModuleLoader__.load({
         event.preventDefault()
       }
 
+      /** 贴边：把面板吸到窗口左边或右边，尽量不压住文字。 */
+      const snapTo = (side) => {
+        const el = panelRef.current
+        if (!el) return
+        const rect = el.getBoundingClientRect()
+        const width = rect.width || 330
+        const x = side === 'left' ? 0 : Math.max(0, window.innerWidth - width)
+        el.style.left = x + 'px'
+        el.style.top = Math.max(0, rect.top) + 'px'
+        el.style.right = 'auto'
+        el.style.transform = 'none'
+        try { localStorage.setItem('dsh-bili-dashboard:pos', JSON.stringify({ x, y: Math.max(0, rect.top) })) } catch {}
+      }
+
+      /** 窄模式：只留数字，列表收起，少挡字。 */
+      const toggleCompact = () => {
+        setCompact(prev => {
+          const next = !prev
+          try { localStorage.setItem('dsh-bili-dashboard:compact', next ? '1' : '0') } catch {}
+          return next
+        })
+      }
       const toggleMode = () => {
         setMode(prev => {
           const next = prev === 'free' ? 'locked' : 'free'
@@ -260,7 +290,7 @@ window.__ModuleLoader__.load({
         : { right: '16px', top: '120px' }
 
       return h('div', { className: 'bdw-root', style: rootStyle, ref: panelRef },
-        h('div', { className: 'bdw-panel' },
+        h('div', { className: 'bdw-panel' + (compact ? ' bdw-compact' : '') },
           h('div', {
             className: 'bdw-head' + (mode === 'free' ? ' bdw-draggable' : ''),
             onMouseDown: startDrag,
@@ -273,6 +303,9 @@ window.__ModuleLoader__.load({
                 type: 'button', onClick: toggleMode,
                 title: '自由：可以拖动；固定：钉在原地',
               }, mode === 'free' ? '自由' : '固定'),
+              h('button', { className: 'bdw-btn', type: 'button', onClick: () => snapTo('left'), title: '贴着窗口左边' }, '贴左'),
+              h('button', { className: 'bdw-btn', type: 'button', onClick: () => snapTo('right'), title: '贴着窗口右边' }, '贴右'),
+              h('button', { className: 'bdw-btn' + (compact ? ' on' : ''), type: 'button', onClick: toggleCompact, title: '窄模式：只留数字，少挡字' }, '窄'),
               h('button', { className: 'bdw-btn', type: 'button', onClick: popOut, title: '弹成系统浮窗，离开 DSH 也在最上层' }, '弹出'),
               h('button', { className: 'bdw-btn', type: 'button', onClick: () => setOpen(false) }, '收起'),
             ),
