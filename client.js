@@ -255,6 +255,15 @@ window.__ModuleLoader__.load({
         })
       }
 
+      /** 弹出一个**独立小窗**：交给本地服务去拉 Edge 窗口，关掉 DSH 也还在。 */
+      const popOutWindow = useCallback(async () => {
+        try {
+          await fetch('http://127.0.0.1:43117/open', { mode: 'no-cors' })
+        } catch (error) {
+          alert('没连上本地面板服务（127.0.0.1:43117）。先双击桌面「B站数据面板」把服务起起来。')
+        }
+      }, [])
+
       const popOut = useCallback(async () => {
         if (!('documentPictureInPicture' in window)) {
           alert('这个版本不支持浮窗（需要 Edge/Chrome 的文档画中画）。')
@@ -347,8 +356,13 @@ window.__ModuleLoader__.load({
             }, '窄'),
             h('button', {
               className: 'bdw-btn' + (pipOpen ? ' on' : ''), type: 'button',
-              onClick: popOut, title: '弹成系统浮窗，离开 DSH 也在最上层',
+              className: 'bdw-btn', type: 'button',
+              onClick: popOutWindow, title: '弹出一个独立小窗：关掉 DSH 也还在',
             }, '弹出'),
+            h('button', {
+              className: 'bdw-btn' + (pipOpen ? ' on' : ''), type: 'button',
+              onClick: popOut, title: '画中画：当前屏幕最上层（关掉 DSH 会跟着关）',
+            }, '画中画'),
             h('button', { className: 'bdw-btn', type: 'button', onClick: () => setOpen(false), title: '收起面板' }, '收起'),
           ),
         ),
