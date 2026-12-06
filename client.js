@@ -24,7 +24,9 @@ window.__ModuleLoader__.load({
       .bdw-handle{writing-mode:vertical-rl;text-orientation:upright;letter-spacing:2px;padding:14px 6px;border-radius:8px 0 0 8px;background:var(--dsw-alias-brand-primary,#3ec6f0);color:#fff;font-size:12px;line-height:1;cursor:pointer;border:none;box-shadow:0 4px 14px rgba(0,0,0,.18);opacity:.92}
       .bdw-handle:hover{opacity:1}
       .bdw-panel{width:330px;max-height:78vh;overflow-y:auto;background:var(--dsw-alias-bg-layer-1,#141a21);color:var(--dsw-alias-label-primary,#e8eef5);border:1px solid var(--dsw-alias-border-l2,#2a3542);border-radius:10px;box-shadow:-6px 0 24px rgba(0,0,0,.28);padding:0 0 10px}
-      .bdw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 8px;cursor:grab;user-select:none;border-bottom:.5px solid var(--dsw-alias-border-l2,#2a3542)}
+      .bdw-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px 8px;user-select:none;border-bottom:.5px solid var(--dsw-alias-border-l2,#2a3542)}
+      .bdw-head.bdw-draggable{cursor:grab}
+      .bdw-btn.on{border-color:var(--dsw-alias-brand-primary,#3ec6f0);color:var(--dsw-alias-brand-primary,#3ec6f0)}
       .bdw-head:active{cursor:grabbing}
       .bdw-title{font-size:14px;font-weight:600;margin:0}
       .bdw-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,#8b98a8)}
@@ -126,11 +128,20 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const [state, setState] = useState({ status: 'idle' })
       const [spin, setSpin] = useState(false)
-      const [pos, setPos] = useState(() => {
-        try { return JSON.parse(localStorage.getItem(POS_KEY)) || null } catch { return null }
+      // 自由拖动 / 固定：固定在原地、自由可拖
+      const [mode, setMode] = useState(() => {
+        try { return localStorage.getItem('dsh-bili-dashboard:mode') || 'free' } catch { return 'free' }
       })
+      // 位置只在**开始时**读一次，拖动过程中直接改 DOM，不触发 React 重渲染
+      const savedPos = useRef((() => {
+        try {
+          const raw = localStorage.getItem('dsh-bili-dashboard:pos')
+          return raw ? JSON.parse(raw) : null
+        } catch { return null }
+      })())
+      const panelRef = useRef(null)
+      const dragRef = useRef({ on: false, dx: 0, dy: 0, left: 0, top: 0 })
       const pipWin = useRef(null)
-      const dragInfo = useRef({ on: false, dx: 0, dy: 0 })
 
       const load = useCallback(async () => {
         setSpin(true)
@@ -152,37 +163,67 @@ window.__ModuleLoader__.load({
         if (open && state.status === 'idle') void load()
       }, [open, state.status, load])
 
-      // 拖动：按住标题栏移动面板
+      // 拖动：全过程直接改 style，绝不在 mousemove 里 setState（上一版就是这里把界面拖死了）
       useEffect(() => {
         const onMove = (event) => {
-          if (!dragInfo.current.on) return
-          const next = { x: event.clientX - dragInfo.current.dx, y: event.clientY - dragInfo.current.dy }
-          const clamped = {
-            x: Math.min(Math.max(next.x, 0), window.innerWidth - 120),
-            y: Math.min(Math.max(next.y, 0), window.innerHeight - 120),
-          }
-          setPos(clamped)
-          localStorage.setItem(POS_KEY, JSON.stringify(clamped))
+          const drag = dragRef.current
+          if (!drag.on) return
+          const el = panelRef.current
+          if (!el) return
+          const maxLeft = Math.max(0, window.innerWidth - 120)
+          const maxTop = Math.max(0, window.innerHeight - 80)
+          const left = Math.min(Math.max(event.clientX - drag.dx, 0), maxLeft)
+          const top = Math.min(Math.max(event.clientY - drag.dy, 0), maxTop)
+          el.style.left = `${left}px`
+          el.style.top = `${top}px`
+          el.style.right = 'auto'
+          el.style.transform = 'none'
         }
-        const onUp = () => { dragInfo.current.on = false }
+        const finish = () => {
+          const drag = dragRef.current
+          if (!drag.on) return
+          drag.on = false
+          const el = panelRef.current
+          if (!el) return
+          const pos = { x: parseFloat(el.style.left) || 0, y: parseFloat(el.style.top) || 0 }
+          try { localStorage.setItem('dsh-bili-dashboard:pos', JSON.stringify(pos)) } catch {}
+        }
         window.addEventListener('mousemove', onMove)
-        window.addEventListener('mouseup', onUp)
+        window.addEventListener('mouseup', finish)
+        window.addEventListener('blur', finish)
         return () => {
           window.removeEventListener('mousemove', onMove)
-          window.removeEventListener('mouseup', onUp)
+          window.removeEventListener('mouseup', finish)
+          window.removeEventListener('blur', finish)
         }
       }, [])
 
       const startDrag = (event) => {
-        const rect = event.currentTarget.closest('.bdw-panel')?.getBoundingClientRect()
-        if (!rect) return
-        dragInfo.current = { on: true, dx: event.clientX - rect.left, dy: event.clientY - rect.top }
+        if (mode !== 'free') return
+        const el = panelRef.current
+        if (!el) return
+        const rect = el.getBoundingClientRect()
+        dragRef.current = {
+          on: true,
+          dx: event.clientX - rect.left,
+          dy: event.clientY - rect.top,
+          left: rect.left,
+          top: rect.top,
+        }
+        event.preventDefault()
       }
 
-      /** 弹出为系统级浮窗（Document Picture-in-Picture）：离开 DSH 也在最上层。 */
+      const toggleMode = () => {
+        setMode(prev => {
+          const next = prev === 'free' ? 'locked' : 'free'
+          try { localStorage.setItem('dsh-bili-dashboard:mode', next) } catch {}
+          return next
+        })
+      }
+
       const popOut = useCallback(async () => {
         if (!('documentPictureInPicture' in window)) {
-          alert('这个版本的浏览器不支持浮窗（需要 Edge/Chrome 的文档画中画）。')
+          alert('这个版本不支持浮窗（需要 Edge/Chrome 的文档画中画）。')
           return
         }
         if (pipWin.current && !pipWin.current.closed) { pipWin.current.focus(); return }
@@ -193,15 +234,15 @@ window.__ModuleLoader__.load({
         doc.body.innerHTML =
           `<header><h1>B站 数据</h1><span class="stamp" data-bdw-stamp>—</span></header>` +
           `<div data-bdw-body></div>` +
-          `<footer><button data-bdw-refresh>刷新</button><span class="stamp">拖动窗口随便摆</span></footer>`
+          `<footer><button data-bdw-refresh>刷新</button><span class="stamp">这个是浮窗，随便摆</span></footer>`
         doc.querySelector('[data-bdw-refresh]').addEventListener('click', () => { void load() })
         if (state.data) paint(doc, state.data)
         win.addEventListener('pagehide', () => { pipWin.current = null })
       }, [load, state.data])
 
       if (!open) {
-        const style = pos
-          ? { left: `${pos.x}px`, top: `${pos.y}px`, right: 'auto', bottom: 'auto' }
+        const style = savedPos.current
+          ? { left: `${savedPos.current.x}px`, top: `${savedPos.current.y}px` }
           : { right: '0px', top: '50%', transform: 'translateY(-50%)' }
         return h('div', { className: 'bdw-root', style },
           h('button', {
@@ -214,17 +255,25 @@ window.__ModuleLoader__.load({
       }
 
       const data = state.data
-      const style = pos
-        ? { left: `${pos.x}px`, top: `${pos.y}px` }
+      const rootStyle = savedPos.current
+        ? { left: `${savedPos.current.x}px`, top: `${savedPos.current.y}px` }
         : { right: '16px', top: '120px' }
 
-      return h('div', { className: 'bdw-root', style },
+      return h('div', { className: 'bdw-root', style: rootStyle, ref: panelRef },
         h('div', { className: 'bdw-panel' },
-          h('div', { className: 'bdw-head', onMouseDown: startDrag, title: '按住这里拖动面板' },
+          h('div', {
+            className: 'bdw-head' + (mode === 'free' ? ' bdw-draggable' : ''),
+            onMouseDown: startDrag,
+            title: mode === 'free' ? '按住这里拖动面板' : '已固定，点「自由」可拖动',
+          },
             h('h3', { className: 'bdw-title' }, 'B站 数据'),
             h('div', { className: 'bdw-tools' },
-              h('span', { className: 'bdw-sub' }, data ? `更新 ${clock(data.fetchedAt)}` : '—'),
-              h('button', { className: 'bdw-btn', type: 'button', onClick: popOut, title: '弹成浮窗，能放在桌面上看' }, '弹出'),
+              h('button', {
+                className: 'bdw-btn' + (mode === 'free' ? ' on' : ''),
+                type: 'button', onClick: toggleMode,
+                title: '自由：可以拖动；固定：钉在原地',
+              }, mode === 'free' ? '自由' : '固定'),
+              h('button', { className: 'bdw-btn', type: 'button', onClick: popOut, title: '弹成系统浮窗，离开 DSH 也在最上层' }, '弹出'),
               h('button', { className: 'bdw-btn', type: 'button', onClick: () => setOpen(false) }, '收起'),
             ),
           ),
@@ -260,7 +309,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'bdw-foot' },
             h('button', { className: 'bdw-btn', type: 'button', disabled: spin, onClick: () => { void load() } },
               spin ? '刷新中…' : '刷新'),
-            h('span', null, '按住标题可拖动'),
+            h('span', null, mode === 'free' ? '按住标题可拖动' : '已固定'),
           ),
         ),
       )
